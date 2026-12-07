@@ -23,20 +23,31 @@ models:
 
   - name: int_offers
     description: >
-      Czyste oferty mieszkań (najnowsza migawka, filtry rynkowe,
-      kwadrat 1 km, odległość do przystanku).
+      Silver: oferty po walidacji (1 wiersz = oferta x migawka), słowniki PL,
+      kwadrat 1 km. Rekordy odrzucone -> quarantine_offers.
     columns:
       - name: obs_id
         tests: [unique, not_null]
       - name: offer_id
-        tests: [unique, not_null]
+        tests: [not_null]
       - name: data_obserwacji
         tests: [not_null]
       - name: cena_m2
         tests:
           - not_null
           - dbt_utils.accepted_range:
-              min_value: 500
-              max_value: 50000
+              min_value: 4000
+              max_value: 30000
+      - name: city
+        tests: [not_null]
       - name: grid_id
+        tests: [not_null]
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [offer_id, data_obserwacji]
+
+  - name: quarantine_offers
+    description: "Kwarantanna: rekordy ofert odrzucone przez reguły jakości (reject_reason)."
+    columns:
+      - name: reject_reason
         tests: [not_null]

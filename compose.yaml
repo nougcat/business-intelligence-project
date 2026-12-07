@@ -2,9 +2,9 @@
 #
 #   Start:      podman compose up -d --build        (Podman)
 #             or docker compose up -d --build      (Docker)
-#   Superset:   http://localhost:8088   (admin / admin)
+#   Superset:   http://localhost:8089   (admin / admin)
 #   Airflow:    http://localhost:8080   (admin / admin)
-#   Postgres:   localhost:5432          (postgres / postgres)
+#   Postgres:   localhost:5433          (postgres / postgres)
 #
 # Runs identically under `podman compose` (podman-compose >= 1.1, so that
 # depends_on conditions are honoured) and Docker Compose v2 (`docker compose`).
@@ -25,6 +25,8 @@ x-airflow-env: &airflow-env
   AIRFLOW__CORE__EXECUTOR: LocalExecutor
   AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER}:${AIRFLOW_DB_PASSWORD}@postgres:5432/${AIRFLOW_DB}
   AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+  # DAG-i projektu aktywne od razu po starcie (bez ręcznego "unpause")
+  AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "false"
   # FabAuthManager keeps classic username/password logins (created by
   # airflow-init via `airflow users create`). SimpleAuthManager, the default
   # since Airflow 3.1, does not support setting passwords via the CLI.
@@ -111,7 +113,8 @@ services:
     command:
       - "gunicorn --bind 0.0.0.0:8088 --workers 2 --worker-class gthread --threads 8 --timeout 120 --limit-request-line 8190 --limit-request-field_size 16380 'superset.app:create_app()'"
     ports:
-      - "8088:8088"
+      # host 8089 (8088 bywa zajęty lokalnie); w kontenerze 8088
+      - "8089:8088"
     volumes:
       - superset-home:/app/superset_home
       # DuckDB warehouse (bind mount shared with Airflow, same ./data dir)

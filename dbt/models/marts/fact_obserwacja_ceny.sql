@@ -73,7 +73,7 @@ join {{ ref('dim_nieruchomosc') }} n
         else 'pow. 75 m2' end
  and n.floor_num is not distinct from o.floor_num
  and n.rooms is not distinct from o.rooms
- and n.klasa_roku_budowy = case
+ and n.klasa_roku_budowy is not distinct from case
         when o.build_year is null then null
         when o.build_year < 1950 then 'przed 1950'
         when o.build_year < 1990 then '1950-1990'

@@ -148,7 +148,7 @@ def load(records) -> int:
     try:
         ensure_raw_tables(conn)
         with conn.cursor() as cur:
-            cur.execute("TRUNCATE raw.raw_osm_poi")
-        return upsert_conflicts(conn, "osm_poi", records)
+            cur.execute("TRUNCATE raw.osm_poi")
+        return sum(upsert_conflicts(conn, "osm_poi", records))
     finally:
         conn.close()

@@ -318,7 +318,7 @@ def load(records, rok_miesiac: str) -> int:
         ensure_raw_tables(conn)
         return replace_partition(
             conn, "rcn_lokal", records,
-            "DELETE FROM raw.raw_rcn_lokal WHERE rok_miesiac = %s",
+            "DELETE FROM raw.rcn_lokal WHERE rok_miesiac = %s",
             [rok_miesiac],
         )
     finally:

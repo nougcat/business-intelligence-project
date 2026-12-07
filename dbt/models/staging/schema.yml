@@ -1,0 +1,51 @@
+version: 2
+
+models:
+  - name: stg_offers
+    description: "Silver: oferty po standaryzacji typów, słowników i NULL."
+    columns:
+      - name: city_code
+        tests:
+          - not_null
+          - relationships:          # każde miasto musi być w master data
+              to: ref('dict_city')
+              field: city_code
+              config: {severity: warn}
+      - name: building_type_code
+        tests:
+          - accepted_values:
+              values: ['blockOfFlats', 'apartmentBuilding', 'tenement']
+              config: {severity: warn}
+      - name: ownership_code
+        tests:
+          - accepted_values:
+              values: ['condominium', 'cooperative', 'udział']
+              config: {severity: warn}
+      - name: area_in_square_meters
+        tests: [not_null]
+      - name: latitude
+        tests:
+          - dbt_utils.accepted_range:     # granice Polski
+              min_value: 49.0
+              max_value: 55.0
+              config: {severity: warn}
+      - name: longitude
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: 14.0
+              max_value: 24.2
+              config: {severity: warn}
+
+  - name: stg_nbp_rates
+    columns:
+      - name: rodzaj_stopy
+        tests:
+          - not_null
+          - accepted_values:
+              values: ['stopa_referencyjna', 'stopa_lombardowa', 'stopa_depozytowa',
+                       'stopa_redyskontowa', 'stopa_dyskontowa']
+      - name: wartosc
+        tests:
+          - dbt_utils.accepted_range:
+              min_value: 0
+              max_value: 30

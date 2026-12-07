@@ -1,0 +1,20 @@
+domain,code,label
+building_type,blockOfFlats,blok
+building_type,apartmentBuilding,apartamentowiec
+building_type,tenement,kamienica
+building_type,_null_,nieznany
+ownership,condominium,pełna własność
+ownership,cooperative,spółdzielcze własnościowe
+ownership,udział,udział w nieruchomości
+ownership,_null_,nieznany
+building_material,brick,cegła
+building_material,concreteSlab,wielka płyta
+building_material,_null_,nieznany
+condition,premium,wysoki standard
+condition,low,do remontu
+condition,_null_,nieznany
+rodzaj_stopy,stopa_referencyjna,referencyjna
+rodzaj_stopy,stopa_lombardowa,lombardowa
+rodzaj_stopy,stopa_depozytowa,depozytowa
+rodzaj_stopy,stopa_redyskontowa,redyskontowa weksli
+rodzaj_stopy,stopa_dyskontowa,dyskontowa weksli

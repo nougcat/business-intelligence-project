@@ -1,10 +1,14 @@
--- staging: stopy NBP.
--- Przecinek dziesiętny ("3,75") jest już zamieniany na kropkę w loaderze
--- (src/nbp_xml.py) — tu tylko ujednolicenie typów i nazw (plan: warstwa 4).
+-- SILVER / staging: stopy NBP.
+-- Przecinek dziesiętny ("3,75") zamieniany na kropkę już w loaderze.
 select
-    data_obowiazywania,
-    rodzaj_stopy,
-    cast(wartosc as double precision) as wartosc,   -- [%]
-    nullif(trim(trend), '')          as trend,
-    pobrano
-from {{ source('raw', 'nbp_rates') }}
+    n.data_obowiazywania,
+    n.rodzaj_stopy,
+    d.label                               as rodzaj_stopy_nazwa,
+    cast(n.wartosc as double precision)   as wartosc,   -- [%]
+    nullif(trim(n.trend), '')             as trend,
+    n.pobrano,
+    n._loaded_at,
+    n._run_id
+from {{ source('raw', 'nbp_rates') }} n
+left join {{ ref('dict_values') }} d
+       on d.domain = 'rodzaj_stopy' and d.code = n.rodzaj_stopy

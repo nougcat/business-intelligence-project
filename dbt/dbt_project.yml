@@ -5,7 +5,9 @@ profile: 'projbi'
 
 model-paths: ["models"]
 target-path: "target"
-clean-targets: ["target", "dbt_packages"]
+clean-targets: ["target", "target_pg", "target_duck", "dbt_packages"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
 
 models:
   projbi:
@@ -21,3 +23,8 @@ models:
       # schemat gwiazdy + agregaty (DuckDB, doczyt PostgreSQL przez ATTACH)
       +materialized: table
       +tags: ["duck_layer"]
+
+seeds:
+  projbi:
+    # słowniki / master data (miasta, etykiety kategorii) -> PostgreSQL
+    +tags: ["pg_layer"]

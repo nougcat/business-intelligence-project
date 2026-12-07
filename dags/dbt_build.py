@@ -1,51 +1,53 @@
-"""dbt build — uruchamiany automatycznie po KAŻDYM załadowaniu danych
-(outlet-y Dataset z DAG-ów źródłowych), zgodnie z planem.
+"""dbt build: Bronze -> Silver (PG) -> marts (DuckDB) + raport jakości.
 
-Dwie fazy (jeden projekt dbt, dwa targety):
-  1. target pg   (PostgreSQL, baza staging): warstwy staging + intermediate
-     (dbt build --select tag:pg_layer)
-  2. target duck (DuckDB): warstwy marts — schemat gwiazdy z planu
-     (dbt build --select tag:duck_layer); model duckdołącza (ATTACH) się
-     do PostgreSQL po raz pierwszy (dbt-duckdb instaluje rozszerzenie
-     postgres — wymaga internetu przy pierwszym uruchomieniu)
-  3. swap: warehouse_build.duckdb -> warehouse.duckdb (atomowo; Superset
-     czyta cały czas stary plik, dopóki build trwa — zasada pojedynczego
-     pisarza DuckDB)
+Uruchamiany automatycznie po każdej NOWEJ paczce danych (Assets z DAG-ów
+źródłowych nbp_rates / kaggle_offers).
+
+  dbt_pg_layer   seeds (słowniki) + staging + intermediate (Silver) +
+                 kwarantanna + testy jakości (--store-failures: błędne
+                 rekordy trafiają do schematu public_dbt_test__audit).
+                 Test z severity=error -> zadanie FAIL -> marts NIE są
+                 przebudowywane (Data Quality Gate).
+  dbt_duck_layer schemat gwiazdy w DuckDB (warehouse_build.duckdb)
+  swap_warehouse atomowa podmiana pliku hurtowni czytanego przez Superset
+  dq_report      (zawsze, także po błędzie) raport HTML + meta.dq_results
 """
 
 from __future__ import annotations
 
 import os
+import sys
+from datetime import datetime
 
-# Airflow 3.1+: Datasets nazywaja sie Assets i sa eksportowane z airflow.sdk
-# (Airflow 3.4 nie ma juz airflow.datasets ani airflow.sdk.definitions.datasets).
 try:
     from airflow.sdk import Asset as Dataset          # Airflow 3.1+
 except ImportError:
-    try:
-        from airflow.sdk.definitions.datasets import Dataset  # Airflow 3.0
-    except ImportError:
-        from airflow.datasets import Dataset                   # Airflow 2.x
+    from airflow.datasets import Dataset               # Airflow 2.x
 from airflow.providers.standard.operators.bash import BashOperator
-from airflow.sdk import dag, task
+from airflow.sdk import dag, get_current_context, task
+
+sys.path.insert(0, "/opt/airflow/src")
+from pipeline_common import DEFAULT_ARGS  # noqa: E402
 
 DS_NBP = Dataset("projbi://nbp_rates")
 DS_OFFERS = Dataset("projbi://offers")
-# DS_RCN wyłączone: loader RCN (Geoportal WFS) jest w repo niedokończony
-# (PLACEHOLDER: nazwa warstwy i mapowanie atrybutów GML). Tabela raw.rcn_lokal
-# istnieje pusta, więc dbt i tak się zbuduje (transakcje = 0 wierszy).
-# DS_OSM wyłączone: źródło OSM nie działa na Apple Silicon (brak pyosmium).
+# RCN i OSM wyłączone (patrz README: ograniczenia).
 
-DBT = "dbt build --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt"
+DIR = "/opt/airflow/dbt"
+DBT = f"cd {DIR} && dbt build --project-dir {DIR} --profiles-dir {DIR}"
+DEPS = f"cd {DIR} && ([ -d dbt_packages/dbt_utils ] || dbt deps --project-dir {DIR} --profiles-dir {DIR})"
 
 
 @dag(
     dag_id="dbt_build",
-    description="dbt: staging/intermediate (PG) + marts (DuckDB) + swap",
-    schedule=[DS_NBP, DS_OFFERS],
+    description="dbt: Silver (PG) + testy jakości + marts (DuckDB) + raport",
+    schedule=(DS_NBP | DS_OFFERS),
+    start_date=datetime(2026, 12, 1),
     catchup=False,
+    max_active_runs=1,
+    default_args={**DEFAULT_ARGS, "retries": 1},
     doc_md=__doc__,
-    tags=["projbi", "dbt", "marts"],
+    tags=["projbi", "dbt", "silver", "marts"],
 )
 def dbt_build_dag():
 
@@ -59,15 +61,25 @@ def dbt_build_dag():
         os.replace(build, live)
         print(f"[dbt] hurtownia podmieniona: {live}")
 
+    @task(trigger_rule="all_done")
+    def dq_report():
+        import dq_report as dq
+        return dq.build(get_current_context()["run_id"])
+
     dbt_pg = BashOperator(
         task_id="dbt_pg_layer",
-        bash_command=f"{DBT} --target pg --select tag:pg_layer",
+        bash_command=f"{DEPS} && rm -f target_pg/run_results.json && "
+                     f"{DBT} --target pg --select tag:pg_layer "
+                     f"--target-path target_pg --store-failures",
     )
     dbt_duck = BashOperator(
         task_id="dbt_duck_layer",
-        bash_command=f"{DBT} --target duck --select tag:duck_layer",
+        bash_command=f"rm -f {DIR}/target_duck/run_results.json && "
+                     f"{DBT} --target duck --select tag:duck_layer "
+                     f"--target-path target_duck",
     )
     dbt_pg >> dbt_duck >> swap_warehouse()
+    [dbt_pg, dbt_duck] >> dq_report()
 
 
 dbt_build_dag()

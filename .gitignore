@@ -226,3 +226,6 @@ __marimo__/
 /data/
 dbt/dbt_packages/
 dbt/.user.yml
+.venv-kaggle/
+dbt/target_pg/
+dbt/target_duck/

@@ -16,13 +16,17 @@ Uruchamiane przez DAG dags/nbp_rates.py (codziennie rano).
 
 from __future__ import annotations
 
+import hashlib
 import os
 from datetime import date
 
 import requests
 from lxml import etree
 
-from db import connect, ensure_raw_tables, upsert_conflicts
+from db import (connect, ensure_raw_tables, last_checksum, log_batch,
+                upsert_conflicts)
+
+SOURCE = "nbp_rates"
 
 URL_CURRENT = "https://static.nbp.pl/dane/stopy/stopy_procentowe.xml"
 URL_ARCHIVE = "https://static.nbp.pl/dane/stopy/stopy_procentowe_archiwum.xml"
@@ -71,7 +75,10 @@ def parse(xml_text):
             continue
         # "3,75" -> "3.75" (przecinek dziesiętny w plikach NBP)
         wartosc = (poz.get("oprocentowanie") or "").replace(",", ".")
-        obowiazuje_od = poz.get("obowiazuje_od")
+        # bieżący plik: atrybut na <pozycja>; archiwum: na nadrzędnym <pozycje>
+        parent = poz.getparent()
+        obowiazuje_od = poz.get("obowiazuje_od") or (
+            parent.get("obowiazuje_od") if parent is not None else None)
         if not (wartosc and obowiazuje_od):
             continue
         records.append({
@@ -83,22 +90,52 @@ def parse(xml_text):
     return records
 
 
-def load(records) -> int:
-    """Zapis do PostgreSQL (INSERT ... ON CONFLICT, klucz: data + rodzaj)."""
+def fetch_and_load(dest_dir: str = None, run_id: str = None) -> dict:
+    """Przyrostowe ładowanie stóp NBP.
+
+    Stan: watermark = max(data_obowiazywania) w raw.nbp_rates oraz sha1
+    ostatniej paczki w meta.load_log.
+      * pliki XML bez zmian (ten sam sha1) -> nic nie ładujemy (skipped),
+      * inaczej ładujemy tylko pozycje z data_obowiazywania >= watermark
+        (>= a nie >: korekta wartości z dnia watermarku też wejdzie),
+      * upsert po (data_obowiazywania, rodzaj_stopy) -> idempotencja.
+    """
+    contents = [fetch(url, dest_dir) for url in (URL_ARCHIVE, URL_CURRENT)]
+    checksum = hashlib.sha1(b"".join(contents)).hexdigest()
+    all_records = [r for c in contents for r in parse(c)]
+    if not all_records:
+        raise RuntimeError("NBP: nie udało się sparsować żadnej stopy")
+
+    batch_key = date.today().isoformat()
     conn = connect()
     try:
         ensure_raw_tables(conn)
-        return upsert_conflicts(conn, "nbp_rates", records)
+        with conn.cursor() as cur:
+            cur.execute("SELECT max(data_obowiazywania) FROM raw.nbp_rates")
+            watermark = cur.fetchone()[0]
+        if watermark is not None and last_checksum(conn, SOURCE) == checksum:
+            log_batch(conn, SOURCE, batch_key, "skipped", checksum=checksum,
+                      run_id=run_id, rows_in=0, rows_inserted=0,
+                      rows_updated=0, watermark_before=watermark,
+                      watermark_after=watermark,
+                      message="pliki NBP bez zmian")
+            print(f"[nbp] bez zmian (sha1 {checksum[:8]}), watermark {watermark}")
+            return {"inserted": 0, "updated": 0, "watermark": str(watermark),
+                    "skipped": True}
+        new = [r for r in all_records
+               if watermark is None or r["data_obowiazywania"] >= watermark]
+        for r in new:
+            r["_run_id"] = run_id
+            r["_batch_checksum"] = checksum
+        ins, upd = upsert_conflicts(conn, "nbp_rates", new)
+        wm_after = max(r["data_obowiazywania"] for r in all_records)
+        log_batch(conn, SOURCE, batch_key, "success", checksum=checksum,
+                  run_id=run_id, rows_in=len(new), rows_inserted=ins,
+                  rows_updated=upd, watermark_before=watermark,
+                  watermark_after=wm_after)
+        print(f"[nbp] watermark {watermark} -> {wm_after}: "
+              f"{len(new)} pozycji (nowe {ins}, zaktualizowane {upd})")
+        return {"inserted": ins, "updated": upd, "watermark": str(wm_after),
+                "skipped": False}
     finally:
         conn.close()
-
-
-def fetch_and_load(dest_dir: str = None) -> int:
-    """Pełny cykl: pobierz bieżące + archiwum i załaduj do bazy."""
-    all_records = []
-    for url in (URL_ARCHIVE, URL_CURRENT):
-        xml_text = fetch(url, dest_dir)
-        all_records.extend(parse(xml_text))
-    if not all_records:
-        raise RuntimeError("NBP: nie udało się sparsować żadnej stopy")
-    return load(all_records)

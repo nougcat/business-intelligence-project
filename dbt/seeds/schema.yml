@@ -1,0 +1,12 @@
+version: 2
+seeds:
+  - name: dict_city
+    description: "Master data miast: kod ze źródła -> nazwa z polskimi znakami + województwo."
+    columns:
+      - name: city_code
+        tests: [unique, not_null]
+  - name: dict_values
+    description: "Słownik wartości kategorycznych (domena, kod źródłowy -> etykieta PL). _null_ = brak wartości."
+    tests:
+      - dbt_utils.unique_combination_of_columns:
+          combination_of_columns: [domain, code]

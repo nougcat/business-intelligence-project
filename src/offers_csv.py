@@ -1,15 +1,20 @@
-"""Import ofert mieszkań (Kaggle "Apartment Prices in Poland") do PostgreSQL.
+"""Import ofert mieszkań (Kaggle "Apartment Prices in Poland") do Bronze.
 
-Źródło: zbiór Kaggle z migawkami ofert sprzedarzy mieszkań w Polsce
-(11 plików CSV, po jednym na miesiąc, spakowane w apartments_pl.zip).
-Pobierz zbiór ręcznie z Kaggle i umieść ZIP (albo rozpakowane CSV)
-w katalogu strefy surowej: data/raw/offers/.
+Źródło: zbiór Kaggle krzysztofjamroz/apartment-prices-in-poland — jeden
+plik CSV na miesięczną migawkę ofert (apartments_pl_YYYY_MM.csv).
+Pliki wkładamy do strefy surowej data/raw/offers/ (skrypt
+scripts/fetch_kaggle.sh albo ręcznie).
 
-Klucz przyrostowy (jak w planie): (offer_id, snapshot_date), gdzie
-offer_id to hasz treści rekordu, a snapshot_date — data migawki
-(wywodziwana z nazwy pliku, np. apartments_pl_2023_08.csv -> 2023-08-01).
+Ładowanie PRZYROSTOWE (stan w meta.load_log):
+  * każdy plik = jedna paczka; liczymy sha1 zawartości,
+  * paczka (nazwa + sha1) już załadowana ze statusem success -> pomijana,
+  * nowy plik albo zmieniona zawartość -> ładowany,
+  * zapis INSERT ... ON CONFLICT (offer_id, snapshot_date) DO UPDATE, więc
+    nawet wymuszone ponowne załadowanie nie tworzy duplikatów (idempotencja).
 
-Uruchamiane przez DAG dags/kaggle_offers.py (jednorazowo / ręcznie).
+Bronze = wierna kopia: wartości bez czyszczenia (tylko nazwy kolumn
+snake_case, NaN -> NULL) + metadane _loaded_at, _run_id, _batch_checksum,
+source_file.
 """
 
 from __future__ import annotations
@@ -18,106 +23,133 @@ import hashlib
 import math
 import os
 import re
-import zipfile
 from datetime import date
 
 import pandas as pd
 
-from db import connect, ensure_raw_tables, upsert_conflicts
+from db import (already_loaded, connect, ensure_raw_tables, log_batch,
+                upsert_conflicts)
 
 RAW_SUBDIR = "offers"
+SOURCE = "offers"
 
-#: mapa kolumn zbioru Kaggle -> kolumny raw_offers.
-#: Dostosowane do nowszej wersji zbioru "Apartment Prices in Poland"
-#: (kolumny camelCase: squareMeters, buildYear, type, price, ...).
-#: Kolumny raw_offers region/location/market nie występują w tej wersji
-#: zbioru — zostaną NULL (są nullowalne), co nie przeszkadza w ładowaniu.
-#: Jeśli w pobranym pliku nazwy się różnią, dopisz/edytuj mapę poniżej.
+#: Kolumny Kaggle -> kolumny raw.offers
 COLUMN_MAP = {
+    "id": "offer_id",
     "city": "city",
     "type": "building_type",
     "squareMeters": "area_in_square_meters",
     "rooms": "rooms",
     "floor": "floor_num",
+    "floorCount": "floor_count",
     "buildYear": "build_year",
     "latitude": "latitude",
     "longitude": "longitude",
+    "centreDistance": "centre_distance",
+    "poiCount": "poi_count",
+    "ownership": "ownership",
+    "buildingMaterial": "building_material",
+    "condition": "condition",
+    "hasParkingSpace": "has_parking_space",
+    "hasBalcony": "has_balcony",
+    "hasElevator": "has_elevator",
     "price": "total_price",
 }
 
+#: tylko oferty SPRZEDAŻY (w zbiorze są też apartments_rent_pl_*)
+FILE_RE = re.compile(r"^apartments_pl_(20\d{2})_(\d{2})\.csv$", re.I)
+INT_COLS = {"rooms", "floor_num", "floor_count", "build_year"}
 
-def offer_id(row: dict) -> str:
-    """Stabilny identyfikator oferty = hasz treści rekordu."""
-    payload = "|".join(str(v) for v in row.values())
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+
+def file_sha1(path: str) -> str:
+    h = hashlib.sha1()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def snapshot_from_name(name: str) -> date:
-    """apartments_pl_2023_08.csv -> 2023-08-01 (z nazwy pliku)."""
-    m = re.search(r"(20\d{2})[_-]?(\d{2})", name)
-    if m:
-        return date(int(m.group(1)), int(m.group(2)), 1)
-    raise ValueError(f"Nie można wyłonić daty migawki z nazwy pliku: {name}")
+    m = FILE_RE.match(name)
+    if not m:
+        raise ValueError(f"Nie można wyłonić daty migawki z nazwy pliku: {name}")
+    return date(int(m.group(1)), int(m.group(2)), 1)
 
 
-def read_snapshot(path: str):
-    """Czyta jeden plik migawki (CSV lub wpis w ZIP) -> lista rekordów."""
-    frames = []
-    if path.endswith(".zip"):
-        with zipfile.ZipFile(path) as zf:
-            for member in zf.namelist():
-                if member.lower().endswith(".csv"):
-                    with zf.open(member) as fh:
-                        frames.append(pd.read_csv(fh))
-    else:
-        frames.append(pd.read_csv(path))
+def _clean(v, col):
+    if v is None or (isinstance(v, float) and math.isnan(v)):
+        return None
+    if col in INT_COLS:
+        return int(v)
+    if hasattr(v, "item"):  # numpy scalar -> python
+        return v.item()
+    return v
 
-    snapshot_date = snapshot_from_name(os.path.basename(path))
+
+def read_snapshot(path: str, run_id: str = None, checksum: str = None) -> list:
+    """Czyta jeden plik migawki -> lista rekordów raw.offers."""
+    name = os.path.basename(path)
+    snapshot_date = snapshot_from_name(name)
+    df = pd.read_csv(path)
+    missing = set(COLUMN_MAP) - set(df.columns)
+    if missing:  # kontrola zgodności schematu źródła -> błąd krytyczny
+        raise ValueError(f"{name}: brak kolumn w źródle: {sorted(missing)}")
+    df = df[list(COLUMN_MAP)].rename(columns=COLUMN_MAP)
     records = []
-    for df in frames:
-        df = df.rename(columns={k: v for k, v in COLUMN_MAP.items()})
-        for tup in df.itertuples(index=False):
-            rec = {col: getattr(tup, col, None)
-                   for col in set(COLUMN_MAP.values())
-                   if hasattr(tup, col)}
-            # NaN (puste komórki CSV) -> None, inaczej Postgres odrzuca NaN
-            # w kolumnach integer: "integer out of range".
-            rec = {k: (None if isinstance(v, float) and math.isnan(v) else v)
-                   for k, v in rec.items()}
-            rec["offer_id"] = offer_id(rec)
-            rec["snapshot_date"] = snapshot_date
-            rec["source_file"] = os.path.basename(path)
-            records.append(rec)
+    for rec in df.to_dict(orient="records"):
+        rec = {k: _clean(v, k) for k, v in rec.items()}
+        rec["snapshot_date"] = snapshot_date
+        rec["source_file"] = name
+        rec["_run_id"] = run_id
+        rec["_batch_checksum"] = checksum
+        records.append(rec)
     return records
 
 
 def discover_files(raw_root: str) -> list:
-    """Znajduje pliki do importu: data/raw/offers/*.zip i *.csv."""
     directory = os.path.join(raw_root, RAW_SUBDIR)
-    files = []
-    if os.path.isdir(directory):
-        for name in sorted(os.listdir(directory)):
-            if name.lower().endswith((".zip", ".csv")) and not name.startswith("."):
-                files.append(os.path.join(directory, name))
-    return files
+    if not os.path.isdir(directory):
+        return []
+    return [os.path.join(directory, n) for n in sorted(os.listdir(directory))
+            if FILE_RE.match(n)]
 
 
-def load_all(raw_root: str = "/data/raw") -> int:
-    """Ładuje wszystkie migawki do raw_offers (idempotentnie)."""
+def load_all(raw_root: str = "/data/raw", run_id: str = None) -> dict:
+    """Ładuje NOWE / ZMIENIONE migawki do raw.offers. Zwraca podsumowanie."""
     files = discover_files(raw_root)
     if not files:
         raise RuntimeError(
-            f"Brak plików ofert w {os.path.join(raw_root, RAW_SUBDIR)}. "
-            "Pobierz zbiór z Kaggle (Apartment Prices in Poland) i umieść "
-            "apartments_pl.zip w tym katalogu."
-        )
+            f"Brak plików apartments_pl_YYYY_MM.csv w "
+            f"{os.path.join(raw_root, RAW_SUBDIR)}")
     conn = connect()
+    summary = {"files_seen": len(files), "files_loaded": 0,
+               "files_skipped": 0, "inserted": 0, "updated": 0, "loaded": []}
     try:
         ensure_raw_tables(conn)
-        total = 0
         for path in files:
-            records = read_snapshot(path)
-            total += upsert_conflicts(conn, "offers", records)
-        return total
+            name = os.path.basename(path)
+            checksum = file_sha1(path)
+            if already_loaded(conn, SOURCE, name, checksum):
+                print(f"[offers] {name}: już załadowany (sha1 {checksum[:8]}) — pomijam")
+                summary["files_skipped"] += 1
+                continue
+            try:
+                records = read_snapshot(path, run_id, checksum)
+                ins, upd = upsert_conflicts(conn, "offers", records)
+            except Exception as exc:
+                conn.rollback()
+                log_batch(conn, SOURCE, name, "failed", checksum=checksum,
+                          run_id=run_id, message=str(exc)[:500])
+                raise
+            log_batch(conn, SOURCE, name, "success", checksum=checksum,
+                      run_id=run_id, rows_in=len(records), rows_inserted=ins,
+                      rows_updated=upd)
+            print(f"[offers] {name}: {len(records)} wierszy "
+                  f"(nowe {ins}, zaktualizowane {upd})")
+            summary["files_loaded"] += 1
+            summary["inserted"] += ins
+            summary["updated"] += upd
+            summary["loaded"].append(name)
+        return summary
     finally:
         conn.close()
