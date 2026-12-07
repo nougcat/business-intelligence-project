@@ -1,0 +1,76 @@
+version: 2
+
+models:
+  - name: dim_czas
+    description: Kalendarz dnia z atrybutami miesiąca/kwartalu i stopami NBP.
+    columns:
+      - name: id_czasu
+        tests: [unique, not_null]
+
+  - name: dim_lokalizacja
+    description: Kwadraty siatki 1 km (grid) ze środkiem i miastem.
+    columns:
+      - name: id_lokalizacji
+        tests: [unique, not_null]
+      - name: grid_id
+        tests: [unique, not_null]
+
+  - name: dim_otoczenie
+    description: Liczba POI w kwadracie 1 km + klasa komunikacyjna.
+    columns:
+      - name: id_otoczenia
+        tests: [unique, not_null]
+
+  - name: dim_nieruchomosc
+    description: Klasy powierzchni/pokoje/piętro/klasa roku budowy/typ budynku.
+    columns:
+      - name: id_nieruchomosci
+        tests: [unique, not_null]
+
+  - name: dim_rynek
+    description: Typ obserwacji, rynek, rodzaj transakcji, źródło.
+    columns:
+      - name: id_rynku
+        tests: [unique, not_null]
+
+  - name: fact_obserwacja_ceny
+    description: Fakt: 1 wiersz = 1 obserwacja ceny (transakcja albo oferta).
+    columns:
+      - name: obs_id
+        tests: [unique, not_null]
+      - name: id_czasu
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_czas')
+              field: id_czasu
+      - name: id_lokalizacji
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_lokalizacja')
+              field: id_lokalizacji
+      - name: id_nieruchomosci
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_nieruchomosc')
+              field: id_nieruchomosci
+      - name: id_rynku
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_rynek')
+              field: id_rynku
+      - name: cena_m2
+        tests:
+          - not_null
+          - accepted_range:
+              min_value: 500
+              max_value: 50000
+
+  - name: agg_median_sqm
+    description: Mediana ceny za m2 wg miesiąca / typu obserwacji / rynku.
+
+  - name: agg_offer_gap
+    description: Luka ofertowa: mediana ofert vs transakcji (miesiąc x grid).

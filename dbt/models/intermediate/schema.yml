@@ -1,0 +1,42 @@
+version: 2
+
+models:
+  - name: int_transactions
+    description: >
+      Czyste transakcje RCN (najnowsza wersja wpisu, filtry rynkowe,
+      kwadrat 1 km, odległość do przystanku).
+    columns:
+      - name: obs_id
+        tests: [unique, not_null]
+      - name: transaction_id
+        tests: [unique, not_null]
+      - name: data_obserwacji
+        tests: [not_null]
+      - name: cena_m2
+        tests:
+          - not_null
+          - accepted_range:
+              min_value: 500
+              max_value: 50000
+      - name: grid_id
+        tests: [not_null]
+
+  - name: int_offers
+    description: >
+      Czyste oferty mieszkań (najnowsza migawka, filtry rynkowe,
+      kwadrat 1 km, odległość do przystanku).
+    columns:
+      - name: obs_id
+        tests: [unique, not_null]
+      - name: offer_id
+        tests: [unique, not_null]
+      - name: data_obserwacji
+        tests: [not_null]
+      - name: cena_m2
+        tests:
+          - not_null
+          - accepted_range:
+              min_value: 500
+              max_value: 50000
+      - name: grid_id
+        tests: [not_null]

@@ -1,0 +1,30 @@
+# Profile dbt — używane przez dags/dbt_build.py:
+#   dbt build --target pg   --select tag:pg_layer    (staging/intermediate w PG)
+#   dbt build --target duck --select tag:duck_layer  (marts w DuckDB)
+#
+# POSTGRES_PASSWORD jest brany ze środowiska (compose.yaml, x-airflow-env).
+projbi:
+  target: pg
+  outputs:
+    pg:
+      type: postgres
+      host: postgres
+      port: 5432
+      user: postgres
+      password: "{{ env_var('POSTGRES_PASSWORD') }}"
+      dbname: staging
+      schema: public
+      threads: 4
+
+    duck:
+      type: duckdb
+      path: /data/warehouse_build.duckdb
+      schema: main
+      threads: 4
+      # Doinstalowanie rozszerzenia `postgres` (ATTACH) wymaga przy PIERWSZYM
+      # uruchomieniu dostęp do internetu — potem DuckDB cache'uje rozszerzenie.
+      # Modele marts czytają warstwy PG jako pg.public.<model>.
+      attach:
+        - path: "dbname=staging host=postgres user=postgres password={{ env_var('POSTGRES_PASSWORD') }} port=5432"
+          alias: pg
+          type: postgres

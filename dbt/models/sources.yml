@@ -1,0 +1,17 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Strefa surowa: tabele ładowane przez src/*.py (DAG-i w dags/).
+      Schemat `raw` w bazie `staging` (PostgreSQL).
+    schema: raw
+    tables:
+      - name: rcn_lokal
+        description: Transakcje RCN (WFS, GML); klucz (transaction_id, wersja_wpisu).
+      - name: offers
+        description: Oferty mieszkań (Kaggle); klucz (offer_id, snapshot_date).
+      - name: nbp_rates
+        description: Stopy procentowe NBP; klucz (data_obowiazywania, rodzaj_stopy).
+      - name: osm_poi
+        description: POI z OSM (Geofabrik); pełne odświeżenie co miesiąc.

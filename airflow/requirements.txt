@@ -1,0 +1,20 @@
+# Python dependencies added on top of apache/airflow:3.4.0
+# Keep duckdb at 1.4.x to match the Superset image (shared /data warehouse).
+duckdb==1.4.2
+# metadata DB dialect (already present via the default postgres provider in
+# the reference image; pinned here as a safety net)
+psycopg2-binary
+# FabAuthManager provider (classic username/password login)
+apache-airflow-providers-fab
+
+# ---------------------------------------------------------------- pipeline
+# extraction / parsing
+requests
+lxml
+pandas
+pyosmium
+
+# dbt (staging + intermediate in PostgreSQL, marts in DuckDB)
+dbt-core
+dbt-postgres
+dbt-duckdb

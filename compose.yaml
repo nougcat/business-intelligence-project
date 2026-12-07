@@ -1,0 +1,261 @@
+# Apache Superset + Apache Airflow + PostgreSQL + DuckDB
+#
+#   Start:      podman compose up -d --build        (Podman)
+#             or docker compose up -d --build      (Docker)
+#   Superset:   http://localhost:8088   (admin / admin)
+#   Airflow:    http://localhost:8080   (admin / admin)
+#   Postgres:   localhost:5432          (postgres / postgres)
+#
+# Runs identically under `podman compose` (podman-compose >= 1.1, so that
+# depends_on conditions are honoured) and Docker Compose v2 (`docker compose`).
+# Legacy docker-compose v1 (Python, EOL) is not supported.
+
+x-superset-env: &superset-env
+  SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
+  SUPERSET_CONFIG_PATH: /app/superset_config.py
+  SUPERSET_DB_USER: ${SUPERSET_DB_USER}
+  SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}
+  SUPERSET_DB: ${SUPERSET_DB}
+  SUPERSET_ADMIN_USER: ${SUPERSET_ADMIN_USER}
+  SUPERSET_ADMIN_PASSWORD: ${SUPERSET_ADMIN_PASSWORD}
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+
+x-airflow-env: &airflow-env
+  AIRFLOW__CORE__EXECUTOR: LocalExecutor
+  AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER}:${AIRFLOW_DB_PASSWORD}@postgres:5432/${AIRFLOW_DB}
+  AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+  # FabAuthManager keeps classic username/password logins (created by
+  # airflow-init via `airflow users create`). SimpleAuthManager, the default
+  # since Airflow 3.1, does not support setting passwords via the CLI.
+  AIRFLOW__CORE__AUTH_MANAGER: airflow.providers.fab.auth_manager.fab_auth_manager.FabAuthManager
+  # Airflow 3: tasks run (LocalExecutor) in the scheduler container but must
+  # report to the Execution API on the API server, which is a SEPARATE
+  # container — so the default http://localhost:8080/execution/ fails with
+  # "Connection refused". Point it at the apiserver service hostname:
+  AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+  # UID the Airflow containers run as (keeps bind-mounted ./data, ./src,
+  # ./dbt owned by your host user). Set AIRFLOW_UID=$(id -u) in .env.
+  AIRFLOW_UID: ${AIRFLOW_UID:-50000}
+  # ---- data pipeline (src/*.py loaders connect with libpq PG* env vars;
+  #      dbt reads POSTGRES_PASSWORD from the env via env_var()) ----
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+  PGHOST: postgres
+  PGPORT: "5432"
+  PGUSER: postgres
+  PGPASSWORD: ${POSTGRES_PASSWORD}
+  PGDATABASE: staging
+
+services:
+  # ------------------------------------------------------------- PostgreSQL
+  postgres:
+    image: docker.io/library/postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # used by postgres/init/01-create-databases.sh on first start
+      SUPERSET_DB_PASSWORD: ${SUPERSET_DB_PASSWORD}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./postgres/init:/docker-entrypoint-initdb.d:Z
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # ------------------------------------------------------------------ Redis
+  # Cache / results backend / Celery broker for Superset
+  redis:
+    image: docker.io/library/redis:7
+    restart: unless-stopped
+    command: redis-server --appendonly yes
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # --------------------------------------------------------------- Superset
+  superset:
+    build: ./superset
+    image: superset-duckdb:latest
+    restart: unless-stopped
+    environment:
+      <<: *superset-env
+    entrypoint: ["bash", "-c"]
+    # IMPORTANT: compose engines (podman-compose AND docker compose) shlex-split
+    # string commands into an argv list, which would hand bash only the first
+    # word. With `bash -c`, the whole script MUST be a single list element.
+    command:
+      - "gunicorn --bind 0.0.0.0:8088 --workers 2 --worker-class gthread --threads 8 --timeout 120 --limit-request-line 8190 --limit-request-field_size 16380 'superset.app:create_app()'"
+    ports:
+      - "8088:8088"
+    volumes:
+      - superset-home:/app/superset_home
+      # DuckDB warehouse (bind mount shared with Airflow, same ./data dir)
+      - ./data:/data:Z
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      superset-init:
+        condition: service_completed_successfully
+
+  # Runs once: migrates the metadata DB, creates the admin user, syncs roles
+  superset-init:
+    build: ./superset
+    image: superset-duckdb:latest
+    restart: "no"
+    environment:
+      <<: *superset-env
+    entrypoint: ["bash", "-c"]
+    # NOTE: single list element = the whole script (see comment on `superset`).
+    command:
+      - 'superset db upgrade && (superset fab create-admin --username "${SUPERSET_ADMIN_USER}" --firstname Admin --lastname Superset --email "admin@superset.local" --password "${SUPERSET_ADMIN_PASSWORD}" || true) && superset init'
+    volumes:
+      - superset-home:/app/superset_home
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Async query execution, alerts/reports, thumbnails
+  superset-worker:
+    build: ./superset
+    image: superset-duckdb:latest
+    restart: unless-stopped
+    environment:
+      <<: *superset-env
+    entrypoint: ["bash", "-c"]
+    command:
+      - "celery --app=superset.tasks.celery_app:app worker -O fair --concurrency=2 --loglevel=info"
+    volumes:
+      - superset-home:/app/superset_home
+      - ./data:/data:Z
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      superset-init:
+        condition: service_completed_successfully
+
+  # ---------------------------------------------------------------- Airflow
+  # Runs once: migrates the metadata DB and creates the admin user
+  airflow-init:
+    build: ./airflow
+    image: airflow-duckdb:latest
+    restart: "no"
+    user: "${AIRFLOW_UID:-50000}:0"
+    environment:
+      <<: *airflow-env
+    entrypoint: ["bash", "-c"]
+    # NOTE: single list element = the whole script (see comment on `superset`).
+    command:
+      - 'airflow db migrate && (airflow users create --username "${AIRFLOW_ADMIN_USER}" --password "${AIRFLOW_ADMIN_PASSWORD}" --firstname Admin --lastname User --role Admin --email "admin@airflow.local" || true)'
+    volumes:
+      - ./dags:/opt/airflow/dags:Z
+      - airflow-logs:/opt/airflow/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # Web UI / REST API
+  airflow-apiserver:
+    build: ./airflow
+    image: airflow-duckdb:latest
+    restart: unless-stopped
+    user: "${AIRFLOW_UID:-50000}:0"
+    environment:
+      <<: *airflow-env
+    command: ["api-server", "--port", "8080"]
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./dags:/opt/airflow/dags:Z
+      # loaders imported by the DAGs (keep on every service that may parse/import DAG code)
+      - ./src:/opt/airflow/src:Z
+      - airflow-logs:/opt/airflow/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/api/v2/version"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
+  # Schedules DAGs and, with LocalExecutor, runs the tasks
+  airflow-scheduler:
+    build: ./airflow
+    image: airflow-duckdb:latest
+    restart: unless-stopped
+    user: "${AIRFLOW_UID:-50000}:0"
+    environment:
+      <<: *airflow-env
+    command: ["scheduler"]
+    volumes:
+      - ./dags:/opt/airflow/dags:Z
+      - airflow-logs:/opt/airflow/logs
+      # data pipeline: loaders (./src), dbt project (./dbt),
+      # DuckDB warehouse + raw files (./data)
+      - ./src:/opt/airflow/src:Z
+      - ./dbt:/opt/airflow/dbt:Z
+      - ./data:/data:Z
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+
+  # Parses the DAG files (standalone component since Airflow 3)
+  airflow-dag-processor:
+    build: ./airflow
+    image: airflow-duckdb:latest
+    restart: unless-stopped
+    user: "${AIRFLOW_UID:-50000}:0"
+    environment:
+      <<: *airflow-env
+    command: ["dag-processor"]
+    volumes:
+      - ./dags:/opt/airflow/dags:Z
+      # IMPORTANT: in Airflow 3 the dag-processor PARSES the DAG files, so it
+      # needs the loaders too — otherwise `import nbp_xml` fails at parse time
+      # and no DAG appears in the UI.
+      - ./src:/opt/airflow/src:Z
+      - airflow-logs:/opt/airflow/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ----------------------------------------------------------------- DuckDB
+  # One-off DuckDB CLI shell against the shared volume:
+  #   podman compose run --rm duckdb-cli     (Podman)
+  #   docker compose run --rm duckdb-cli     (Docker)
+  # (reads /data/warehouse.duckdb; see README about the single-writer rule)
+  duckdb-cli:
+    image: docker.io/duckdb/duckdb:${DUCKDB_CLI_TAG}
+    profiles: ["cli"]
+    user: "${AIRFLOW_UID:-50000}:0"
+    volumes:
+      - ./data:/data:Z
+    entrypoint: ["duckdb", "/data/warehouse.duckdb"]
+
+volumes:
+  postgres-data:
+  redis-data:
+  superset-home:
+  airflow-logs:

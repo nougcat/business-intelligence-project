@@ -1,0 +1,23 @@
+name: 'projbi'
+version: '1.0.0'
+config-version: 2
+profile: 'projbi'
+
+model-paths: ["models"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+models:
+  projbi:
+    staging:
+      # surowe tabele -> ujednolicone typy/nazwy (plan: warstwa staging)
+      +materialized: view
+      +tags: ["pg_layer"]
+    intermediate:
+      # czyszczenie: dedup, filtry nierynkowe, kwadraty 1 km, odległości
+      +materialized: table
+      +tags: ["pg_layer"]
+    marts:
+      # schemat gwiazdy + agregaty (DuckDB, doczyt PostgreSQL przez ATTACH)
+      +materialized: table
+      +tags: ["duck_layer"]
