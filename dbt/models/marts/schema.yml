@@ -34,7 +34,7 @@ models:
         tests: [unique, not_null]
 
   - name: fact_obserwacja_ceny
-    description: Fakt: 1 wiersz = 1 obserwacja ceny (transakcja albo oferta).
+    description: "Fakt: 1 wiersz = 1 obserwacja ceny (transakcja albo oferta)."
     columns:
       - name: obs_id
         tests: [unique, not_null]
@@ -65,7 +65,7 @@ models:
       - name: cena_m2
         tests:
           - not_null
-          - accepted_range:
+          - dbt_utils.accepted_range:
               min_value: 500
               max_value: 50000
 
@@ -73,4 +73,4 @@ models:
     description: Mediana ceny za m2 wg miesiąca / typu obserwacji / rynku.
 
   - name: agg_offer_gap
-    description: Luka ofertowa: mediana ofert vs transakcji (miesiąc x grid).
+    description: "Luka ofertowa: mediana ofert vs transakcji (miesiąc x grid)."

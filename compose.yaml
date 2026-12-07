@@ -34,6 +34,18 @@ x-airflow-env: &airflow-env
   # container — so the default http://localhost:8080/execution/ fails with
   # "Connection refused". Point it at the apiserver service hostname:
   AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+  # Wspólny sekret JWT dla Task Execution API (Airflow 3). Worker (w scheduler)
+  # podpisuje nim token do apiservera; apiserver go weryfikuje. BEZ wspólnego
+  # sekretu każdy kontener ma własny -> 403 "Invalid auth token" i zadania
+  # padają natychmiast z pustym logiem. Musi być identyczny we WSZYSTKICH
+  # usługach Airflow (dlatego tu, w anchorze x-airflow-env).
+  AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET}
+  AIRFLOW__API__SECRET_KEY: ${AIRFLOW_JWT_SECRET}
+  # Fernet key encrypts secrets at rest in the metadata DB (Connection
+  # passwords, sensitive Variables). Like the JWT secret it must be identical
+  # across all Airflow containers, or one container can't decrypt what another
+  # wrote. Must be a valid Fernet key (urlsafe-base64 of 32 bytes), not plain hex.
+  AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
   # UID the Airflow containers run as (keeps bind-mounted ./data, ./src,
   # ./dbt owned by your host user). Set AIRFLOW_UID=$(id -u) in .env.
   AIRFLOW_UID: ${AIRFLOW_UID:-50000}
@@ -61,7 +73,10 @@ services:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres/init:/docker-entrypoint-initdb.d:Z
     ports:
-      - "5432:5432"
+      # Host 5433 (nie 5432): port 5432 bywa zajęty przez lokalny Postgres na
+      # Macu. Wewnątrz stacku usługi łączą się przez sieć Dockera (postgres:5432),
+      # więc to nie wpływa na działanie. Z Maca: localhost:5433.
+      - "5433:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 5s

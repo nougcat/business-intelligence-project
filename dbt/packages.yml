@@ -1,0 +1,6 @@
+# Pakiety dbt. dbt_utils dostarcza m.in. test `accepted_range`, używany w
+# models/intermediate/schema.yml i models/marts/schema.yml.
+# Instalacja: `dbt deps` (robione raz; pakiety lądują w dbt/dbt_packages/).
+packages:
+  - package: dbt-labs/dbt_utils
+    version: [">=1.1.0", "<2.0.0"]

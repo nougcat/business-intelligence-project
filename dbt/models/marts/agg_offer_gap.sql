@@ -2,7 +2,7 @@
 -- mediana transakcji w kwadracie 1 km i miesiącu
 with offers as (
     select
-        to_char(f.id_czasu, 'YYYY-MM') as miesiac,
+        strftime(f.id_czasu, '%Y-%m') as miesiac,
         f.grid_id,
         median(f.cena_m2)     as mediana_oferta_m2,
         count(*)              as n_ofert
@@ -12,7 +12,7 @@ with offers as (
 ),
 transactions as (
     select
-        to_char(f.id_czasu, 'YYYY-MM') as miesiac,
+        strftime(f.id_czasu, '%Y-%m') as miesiac,
         f.grid_id,
         median(f.cena_m2)     as mediana_transakcja_m2,
         count(*)              as n_transakcji

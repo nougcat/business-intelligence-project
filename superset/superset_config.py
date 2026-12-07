@@ -65,6 +65,8 @@ SQL_MAX_ROW = 100000
 
 # DuckDB files live on the shared /data volume (duckdb-data), which is also
 # mounted in Airflow and the DuckDB CLI. In Superset, connect with:
-#   duckdb:////data/warehouse.duckdb?read_only=1
-# (four slashes = absolute path; read_only avoids clashing with the Airflow
-# writer process - DuckDB allows a single writer per file)
+#   duckdb:////data/warehouse.duckdb?access_mode=read_only
+# (four slashes = absolute path; access_mode=read_only avoids clashing with the
+# Airflow writer process - DuckDB allows a single writer per file. UWAGA: dla
+# sterownika duckdb-engine parametrem jest access_mode=read_only, a NIE
+# read_only=1 - ten drugi daje "unrecognized configuration parameter".)

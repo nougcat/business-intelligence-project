@@ -12,7 +12,10 @@ apache-airflow-providers-fab
 requests
 lxml
 pandas
-pyosmium
+# pyosmium  # WYŁĄCZONE: brak pakietu dla Linux arm64 (Apple Silicon).
+#           Źródło OSM (DAG osm_poi) jest wyłączone; reszta pipeline działa.
+#           Aby je przywrócić: odkomentuj, włącz dags/osm_poi.py i dodaj
+#           DS_OSM z powrotem do schedule w dags/dbt_build.py.
 
 # dbt (staging + intermediate in PostgreSQL, marts in DuckDB)
 dbt-core

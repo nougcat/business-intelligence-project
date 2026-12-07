@@ -15,7 +15,7 @@ models:
       - name: cena_m2
         tests:
           - not_null
-          - accepted_range:
+          - dbt_utils.accepted_range:
               min_value: 500
               max_value: 50000
       - name: grid_id
@@ -35,7 +35,7 @@ models:
       - name: cena_m2
         tests:
           - not_null
-          - accepted_range:
+          - dbt_utils.accepted_range:
               min_value: 500
               max_value: 50000
       - name: grid_id

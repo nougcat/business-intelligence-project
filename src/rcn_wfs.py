@@ -42,7 +42,7 @@ WFS_URL = "https://mapy.geoportal.gov.pl/wss/service/rcn"
 #: Nazwa warstwy (typeNames) z GetCapabilities — dopasuj do usługi!
 #: Możliwe wartości zweryfikujesz otwierając w przeglądarce:
 #:   {WFS_URL}?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetCapabilities
-TYPE_NAME = "rcn:lokal"  # PLACEHOLDER: sprawdź ActualValue w GetCapabilities
+TYPE_NAME = "ms:lokale"  # z GetCapabilities (ms:lokale/budynki/dzialki/powiaty)
 
 #: TERYT gminy (Wrocław = 0264); filtr w CQL/OGC zależnie od usługi.
 TERYT = "0264"

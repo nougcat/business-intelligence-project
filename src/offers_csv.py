@@ -15,6 +15,7 @@ Uruchamiane przez DAG dags/kaggle_offers.py (jednorazowo / ręcznie).
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import re
 import zipfile
@@ -27,23 +28,21 @@ from db import connect, ensure_raw_tables, upsert_conflicts
 RAW_SUBDIR = "offers"
 
 #: mapa kolumn zbioru Kaggle -> kolumny raw_offers.
-#: Kolumny zbioru (2023_06+): location, city, floor, total_price,
-#: area_in_square_meters, market, rooms, latitude, longitude,
-#: month_only? (starsze), building_type, build_year...
+#: Dostosowane do nowszej wersji zbioru "Apartment Prices in Poland"
+#: (kolumny camelCase: squareMeters, buildYear, type, price, ...).
+#: Kolumny raw_offers region/location/market nie występują w tej wersji
+#: zbioru — zostaną NULL (są nullowalne), co nie przeszkadza w ładowaniu.
 #: Jeśli w pobranym pliku nazwy się różnią, dopisz/edytuj mapę poniżej.
 COLUMN_MAP = {
-    "location": "location",
     "city": "city",
-    "region": "region",
-    "floor": "floor_num",
-    "total_price": "total_price",
-    "area_in_square_meters": "area_in_square_meters",
-    "market": "market",
+    "type": "building_type",
+    "squareMeters": "area_in_square_meters",
     "rooms": "rooms",
+    "floor": "floor_num",
+    "buildYear": "build_year",
     "latitude": "latitude",
     "longitude": "longitude",
-    "building_type": "building_type",
-    "build_year": "build_year",
+    "price": "total_price",
 }
 
 
@@ -81,6 +80,10 @@ def read_snapshot(path: str):
             rec = {col: getattr(tup, col, None)
                    for col in set(COLUMN_MAP.values())
                    if hasattr(tup, col)}
+            # NaN (puste komórki CSV) -> None, inaczej Postgres odrzuca NaN
+            # w kolumnach integer: "integer out of range".
+            rec = {k: (None if isinstance(v, float) and math.isnan(v) else v)
+                   for k, v in rec.items()}
             rec["offer_id"] = offer_id(rec)
             rec["snapshot_date"] = snapshot_date
             rec["source_file"] = os.path.basename(path)

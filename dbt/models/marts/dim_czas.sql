@@ -18,10 +18,10 @@ select
     dzien                                    as id_czasu,
     dzien                                    as data,
     extract(month from dzien)::int           as nr_miesiaca,
-    to_char(dzien, 'YYYY-MM')                as miesiac,
+    strftime(dzien, '%Y-%m')                 as miesiac,
     extract(quarter from dzien)::int         as nr_kwartalu,
     extract(year from dzien)::int            as rok,
-    to_char(dzien, 'Month')                  as nazwa_miesiaca,
+    strftime(dzien, '%B')                    as nazwa_miesiaca,
     case when extract(dow from dzien) in (0, 6) then true else false end as czy_weekend,
     coalesce((select wartosc from pg.public.stg_nbp_rates r
               where r.rodzaj_stopy = 'stopa_referencyjna'

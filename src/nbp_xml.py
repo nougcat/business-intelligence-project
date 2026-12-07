@@ -37,8 +37,14 @@ RATE_IDS = {
 }
 
 
-def fetch(url: str, dest_dir: str = None) -> str:
-    """Pobiera plik XML do bufora (data/raw/nbp/). Zwraca treść."""
+def fetch(url: str, dest_dir: str = None) -> bytes:
+    """Pobiera plik XML do bufora (data/raw/nbp/). Zwraca SUROWE bajty.
+
+    Uwaga: zwracamy resp.content (bajty), a NIE resp.text. Pliki NBP mają
+    BOM i nagłówek 'text/xml' bez charsetu, więc requests dekodowałby je jako
+    ISO-8859-1 — po re-enkodowaniu do UTF-8 lxml zgłaszał "Start tag expected,
+    '<' not found". Bajty parsują się poprawnie (lxml czyta deklarację XML).
+    """
     resp = requests.get(url, timeout=60)
     resp.raise_for_status()
     if dest_dir:
@@ -46,13 +52,18 @@ def fetch(url: str, dest_dir: str = None) -> str:
         name = url.rsplit("/", 1)[-1]
         with open(os.path.join(dest_dir, name), "wb") as fh:
             fh.write(resp.content)
-    return resp.text
+    return resp.content
 
 
-def parse(xml_text: str):
-    """Parsuje XML NBP -> lista rekordów raw_nbp_rates."""
+def parse(xml_text):
+    """Parsuje XML NBP -> lista rekordów raw_nbp_rates.
+
+    Przyjmuje bajty (z fetch) lub str; bajty parsujemy wprost, żeby lxml
+    sam odczytał kodowanie z deklaracji XML.
+    """
     records = []
-    root = etree.fromstring(xml_text.encode("utf-8"))
+    data = xml_text if isinstance(xml_text, (bytes, bytearray)) else xml_text.encode("utf-8")
+    root = etree.fromstring(data)
     for poz in root.iter("{*}pozycja"):
         rate_id = poz.get("id")
         nazwa = RATE_IDS.get(rate_id)

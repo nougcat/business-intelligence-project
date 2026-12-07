@@ -221,3 +221,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Projekt BI: dane źródłowe, hurtownia DuckDB i artefakty (nie wersjonujemy) ---
+/data/
+dbt/dbt_packages/
+dbt/.user.yml

@@ -20,11 +20,19 @@ from psycopg2.extras import execute_values
 
 RAW_SCHEMA = "raw"
 
+#: Klucze główne tabel surowych — cel ON CONFLICT w _upsert.
+RAW_PK = {
+    "nbp_rates": ["data_obowiazywania", "rodzaj_stopy"],
+    "offers": ["offer_id", "snapshot_date"],
+    "osm_poi": ["osm_id", "osm_type"],
+    "rcn_lokal": ["transaction_id", "wersja_wpisu"],
+}
+
 #: DDL tabel surowych. CREATE TABLE IF NOT EXISTS — ładowanie jest
 #: idempotentne (kolejne uruchomienia uzupełniają / nadpisują dane).
 RAW_DDL = {
     "nbp_rates": """
-        CREATE TABLE IF NOT EXISTS raw_nbp_rates (
+        CREATE TABLE IF NOT EXISTS raw.nbp_rates (
             data_obowiazywania date        NOT NULL,
             rodzaj_stopy        text       NOT NULL,
             wartosc             numeric(6,3) NOT NULL,
@@ -34,7 +42,7 @@ RAW_DDL = {
         )
     """,
     "offers": """
-        CREATE TABLE IF NOT EXISTS raw_offers (
+        CREATE TABLE IF NOT EXISTS raw.offers (
             offer_id               text     NOT NULL,
             snapshot_date          date     NOT NULL,
             city                   text,
@@ -54,7 +62,7 @@ RAW_DDL = {
         )
     """,
     "osm_poi": """
-        CREATE TABLE IF NOT EXISTS raw_osm_poi (
+        CREATE TABLE IF NOT EXISTS raw.osm_poi (
             osm_id        bigint   NOT NULL,
             osm_type      text     NOT NULL,
             rodzaj        text     NOT NULL,
@@ -67,7 +75,7 @@ RAW_DDL = {
         )
     """,
     "rcn_lokal": """
-        CREATE TABLE IF NOT EXISTS raw_rcn_lokal (
+        CREATE TABLE IF NOT EXISTS raw.rcn_lokal (
             transaction_id  text    NOT NULL,
             wersja_wpisu    integer NOT NULL DEFAULT 1,
             data_dokumentu  date,
@@ -140,6 +148,14 @@ def upsert_conflicts(conn, table: str, records: Iterable[dict]) -> int:
     """INSERT ... ON CONFLICT DO UPDATE wg PRIMARY KEY (np. NBP, OSM)."""
     if table not in RAW_DDL:
         raise ValueError(f"unknown raw table: {table}")
+    pk = RAW_PK[table]
+    # Deduplikacja po kluczu głównym (ostatni wygrywa): bez tego ON CONFLICT
+    # DO UPDATE rzuca CardinalityViolation, gdy w jednym INSERT trafią dwa
+    # rekordy o tym samym kluczu (dane Kaggle mają zduplikowane wiersze).
+    _seen = {}
+    for _r in records:
+        _seen[tuple(_r[c] for c in pk)] = _r
+    records = list(_seen.values())
     cols = None
     n = 0
     with conn.cursor() as cur:
@@ -164,15 +180,23 @@ def _placeholders(cols: Sequence[str]) -> str:
 
 
 def _insert(cur, table: str, cols: Sequence[str], batch: list) -> None:
-    sql = (f"INSERT INTO {RAW_SCHEMA}.raw_{table} ({', '.join(cols)}) "
+    sql = (f"INSERT INTO {RAW_SCHEMA}.{table} ({', '.join(cols)}) "
            f"VALUES %s")
     execute_values(cur, sql, [tuple(r[c] for c in cols) for r in batch])
 
 
 def _upsert(cur, table: str, cols: Sequence[str], batch: list) -> None:
-    sql = (f"INSERT INTO {RAW_SCHEMA}.raw_{table} ({', '.join(cols)}) "
-           f"VALUES %s ON CONFLICT DO UPDATE SET "
-           + ", ".join(f"{c} = EXCLUDED.{c}" for c in cols))
+    # ON CONFLICT wymaga wskazania celu (kolumny klucza głównego); bez tego
+    # Postgres zgłasza błąd składni. SET tylko dla kolumn spoza klucza.
+    pk = RAW_PK[table]
+    updates = [c for c in cols if c not in pk]
+    conflict = f"({', '.join(pk)})"
+    if updates:
+        action = "DO UPDATE SET " + ", ".join(f"{c} = EXCLUDED.{c}" for c in updates)
+    else:
+        action = "DO NOTHING"
+    sql = (f"INSERT INTO {RAW_SCHEMA}.{table} ({', '.join(cols)}) "
+           f"VALUES %s ON CONFLICT {conflict} {action}")
     execute_values(cur, sql, [tuple(r[c] for c in cols) for r in batch])
 
 

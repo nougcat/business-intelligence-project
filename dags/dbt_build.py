@@ -31,8 +31,10 @@ from airflow.sdk import dag, task
 
 DS_NBP = Dataset("projbi://nbp_rates")
 DS_OFFERS = Dataset("projbi://offers")
-DS_RCN = Dataset("projbi://rcn_lokal")
-DS_OSM = Dataset("projbi://osm_poi")
+# DS_RCN wyłączone: loader RCN (Geoportal WFS) jest w repo niedokończony
+# (PLACEHOLDER: nazwa warstwy i mapowanie atrybutów GML). Tabela raw.rcn_lokal
+# istnieje pusta, więc dbt i tak się zbuduje (transakcje = 0 wierszy).
+# DS_OSM wyłączone: źródło OSM nie działa na Apple Silicon (brak pyosmium).
 
 DBT = "dbt build --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt"
 
@@ -40,7 +42,7 @@ DBT = "dbt build --project-dir /opt/airflow/dbt --profiles-dir /opt/airflow/dbt"
 @dag(
     dag_id="dbt_build",
     description="dbt: staging/intermediate (PG) + marts (DuckDB) + swap",
-    schedule=[DS_NBP, DS_OFFERS, DS_RCN, DS_OSM],
+    schedule=[DS_NBP, DS_OFFERS],
     catchup=False,
     doc_md=__doc__,
     tags=["projbi", "dbt", "marts"],
